@@ -5,32 +5,66 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  android:
+  roster:
+    name: Import ${{ matrix.role }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        role: [Actor, Director, Writer, Cinematographer, Editor, Composer, Producer]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/cache/restore@v4
-        id: talent
+        id: role-cache
         with:
-          path: data/talent.json
-          key: talent-wikidata-v1
-      - name: Import real film talent
-        if: steps.talent.outputs.cache-hit != 'true'
-        run: python tools/import_talent.py
-      - name: Validate roster
+          path: data/parts/${{ matrix.role }}.json
+          key: talent-role-v2-${{ matrix.role }}
+      - name: Fetch individual role
+        if: steps.role-cache.outputs.cache-hit != 'true'
+        run: python tools/import_talent.py "${{ matrix.role }}"
+      - uses: actions/cache/save@v4
+        if: steps.role-cache.outputs.cache-hit != 'true'
+        with:
+          path: data/parts/${{ matrix.role }}.json
+          key: talent-role-v2-${{ matrix.role }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talent-${{ matrix.role }}
+          path: data/parts/${{ matrix.role }}.json
+          if-no-files-found: error
+  android:
+    needs: roster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: talent-*
+          path: data/parts
+          merge-multiple: true
+      - name: Merge and validate talent database
         run: |
-          python -c "import json; d=json.load(open('data/talent.json')); assert len(d)>=5000; print(len(d), 'people')"
-      - name: Save validated talent database immediately
-        if: steps.talent.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+          python tools/import_talent.py --merge
+          python -c "import json; d=json.load(open('data/talent.json')); assert len(d)>=5000; print(len(d), 'real people')"
+          rm -rf data/parts
+      - uses: actions/upload-artifact@v4
         with:
+          name: Complete-talent-database
           path: data/talent.json
-          key: talent-wikidata-v1
+          if-no-files-found: error
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
