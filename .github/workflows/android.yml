@@ -1,0 +1,54 @@
+name: Build Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        id: talent
+        with:
+          path: data/talent.json
+          key: talent-wikidata-v1
+      - name: Import real film talent
+        if: steps.talent.outputs.cache-hit != 'true'
+        run: python tools/import_talent.py
+      - name: Validate roster
+        run: |
+          python -c "import json; d=json.load(open('data/talent.json')); assert len(d)>=5000; print(len(d), 'people')"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Godot 4.3 and Android export templates
+        run: |
+          sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'ndk;23.2.8568313' 'cmake;3.10.2.4988404'
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          unzip -q Godot_v4.3-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          mv templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          mkdir -p ~/.config/godot ~/.android build
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.3.tres
+      - name: Import and check project
+        run: godot --headless --editor --path . --import
+      - name: Export APK
+        run: godot --headless --path . --export-debug Android build/AboveTheLine.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AboveTheLine-Android
+          path: build/AboveTheLine.apk
+          if-no-files-found: error
