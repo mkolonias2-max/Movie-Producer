@@ -17,6 +17,12 @@ func run_test():
  game=load("res://main.tscn").instantiate()
  root.add_child(game)
  await process_frame
+ if not check(ProjectSettings.get_setting("display/window/handheld/orientation")==1,"Android portrait lock missing"): return
+ if not check(ProjectSettings.get_setting("display/window/size/viewport_width")==720 and ProjectSettings.get_setting("display/window/size/viewport_height")==1280,"Portrait viewport missing"): return
+ game.go("Talent")
+ await process_frame
+ await process_frame
+ if not check(game.root_box.get_combined_minimum_size().x<=680,"Talent controls exceed portrait width"): return
  if not check(game.talent.size()==23533 and game.actors.size()>15000,"Real actors missing"): return
  game.sort_key="skill"
  var people=game.filtered()
