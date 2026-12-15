@@ -2,12 +2,12 @@ extends SceneTree
 var game
 func _initialize():
  call_deferred("run_test")
-func check(condition, message):
+func check(condition,message):
  if not condition:
   push_error(message)
   quit(1)
  return condition
-func button_with_text(node, prefix):
+func button_with_text(node,prefix):
  if node is Button and node.text.begins_with(prefix): return node
  for c in node.get_children():
   var found=button_with_text(c,prefix)
@@ -17,48 +17,40 @@ func run_test():
  game=load("res://main.tscn").instantiate()
  root.add_child(game)
  await process_frame
- if not check(game.talent.size()==23533,"Real roster missing"): return
- game.project={"title":"Test Film","genre":"Drama","quality":80,"appeal":70,"base":500000,"price":50000}
- game.slot=1
- game.search=""
+ if not check(game.talent.size()==23533 and game.actors.size()>15000,"Real actors missing"): return
  game.sort_key="skill"
- game.sort_desc=true
- var people=game.filtered_talent()
- if not check(people.size()>10000,"Actor filter failed"): return
+ var people=game.filtered()
  for i in range(1,people.size()):
-  if not check(people[i-1].skill>=people[i].skill,"Craft sort out of order"): return
- game.sort_key="fee"
- game.sort_desc=false
- people=game.filtered_talent()
- for i in range(1,people.size()):
-  if not check(game.fee(people[i-1])<=game.fee(people[i]),"Quote sort out of order"): return
- game.screen="Talent"
- game.draw_ui()
- await process_frame
- if not check(button_with_text(game,"Next")!=null,"Missing fixed pagination"): return
- button_with_text(game,"Next").pressed.emit()
- if not check(game.page==1,"Pagination callback failed"): return
- var director={}
- for p in game.talent:
-  if "Director" in p.roles:
-   director=p
+  if not check(people[i-1].skill>=people[i].skill,"Craft sort failed"): return
+ var p={}
+ for a in people:
+  if a.fame<=67:
+   p=a
    break
- var lead=people[0]
- if lead.id==director.id: lead=people[1]
- for demand in ["None","Rewrite ending","Replace lead","Replace director"]:
-  game.project={"title":"Test Film","genre":"Drama","quality":80,"appeal":70,"base":500000,"price":50000}
-  game.cast={"Director":director,"Lead":lead}
-  game.money=2500000
-  game.offers=[{"name":"A24","marketing":52,"respect":91,"release":76,"share":20,"demand":demand,"advance":50000,"indie":false}]
-  game.go("Studios")
-  await process_frame
-  var accept=button_with_text(game,"ACCEPT OFFER")
-  if not check(accept!=null,"Accept button missing"): return
-  accept.pressed.emit()
-  if not check(game.project.has("deal") and game.project.deal.name=="A24","Acceptance failed: "+demand): return
-  if not check(game.screen=="Production" and game.money==2550000 and game.offers.is_empty(),"Incorrect state after acceptance"): return
-  if not check(game.load_game() and game.project.has("deal"),"Accepted deal did not persist"): return
-  if demand=="Replace lead" and not check(game.cast.Lead.id!=lead.id,"Lead replacement failed"): return
-  if demand=="Replace director" and not check(game.cast.Director.id!=director.id,"Director replacement failed"): return
- print("PASS: talent sorting, pagination, all studio demand variants and persisted acceptance")
+ if not check(not p.is_empty(),"No attainable actors"): return
+ if not check(game.sign_client(p),"Signing failed"): return
+ if not check(game.clients.has(p.id),"Client missing"): return
+ var r=game.roles[0]
+ if not check(game.submit(p.id,r.id),"Audition submission failed"): return
+ if not check(not game.submit(p.id,r.id),"Duplicate audition accepted"): return
+ game.auditions=[]
+ game.offers=[{"client":p.id,"role":r,"pay":100000,"expires":game.week+2,"countered":false}]
+ game.go("Offers")
+ await process_frame
+ var b=button_with_text(game,"ACCEPT CONTRACT")
+ if not check(b!=null,"Contract button missing"): return
+ b.pressed.emit()
+ if not check(game.jobs.size()==1 and game.offers.is_empty(),"Contract acceptance failed"): return
+ game.jobs[0].due=game.week+1
+ var before=game.money
+ var overhead=game.overhead()
+ game.advance_week()
+ if not check(game.money==before-overhead+10000,"Commission settlement failed"): return
+ if not check(game.clients[p.id].credits.size()==1 and game.clients[p.id].earnings==90000,"Client filmography or earnings missing"): return
+ game.event={"index":0,"client":p.id}
+ var trust=game.clients[p.id].trust
+ game.resolve_event(0)
+ if not check(game.event.is_empty() and game.clients[p.id].trust==min(100,trust+4),"Comedy choice failed"): return
+ if not check(game.load_game() and game.clients.has(p.id) and game.clients[p.id].credits.size()==1,"Save persistence failed"): return
+ print("PASS: talent sorting, representation, auditions, acceptance, commission, comedy and persistence")
  quit(0)
