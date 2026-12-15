@@ -38,6 +38,7 @@ def import_role(role,ids,limit,people):
         query=f"""
 SELECT ?person ?name ?birth ?photo ?links WHERE {{
   {{ SELECT DISTINCT ?person WHERE {{
+      ?person rdfs:label ?englishName. FILTER(LANG(?englishName)="en")
       VALUES ?occupation {{ {occupations} }}
       ?person wdt:P106 ?occupation; wdt:P31 wd:Q5.
       FILTER NOT EXISTS {{ ?person wdt:P570 ?death }}
@@ -75,7 +76,9 @@ def main():
     people={}
     for role,(ids,limit) in ROLES.items():
         import_role(role,ids,limit,people)
-    if len(people)<5000: raise RuntimeError(f"Only {len(people)} real people; refusing incomplete roster")
+    actors=sum("Actor" in p["roles"] for p in people.values())
+    crew=sum(any(r!="Actor" for r in p["roles"]) for p in people.values())
+    if actors<3000 or crew<2000: raise RuntimeError(f"Roster incomplete: {actors} actors and {crew} crew")
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(sorted(people.values(),key=lambda x:(-x["fame"],x["name"])),ensure_ascii=False,separators=(",",":")),encoding="utf-8")
     print("Roster:",len(people),"portraits:",sum(bool(p["photo"]) for p in people.values()))
