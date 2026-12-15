@@ -100,6 +100,6 @@ jobs:
           python3 -c "import zipfile; z=zipfile.ZipFile('build/TheAgency.apk'); assert 'assets/data/talent.json' in z.namelist(); print('Roster embedded in APK')"
       - uses: actions/upload-artifact@v4
         with:
-          name: TheAgency-v0.2.1-Portrait-Android
+          name: TheAgency-v0.2.2-Android
           path: build/TheAgency.apk
           if-no-files-found: error
