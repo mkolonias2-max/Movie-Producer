@@ -22,6 +22,15 @@ func run_test():
  game.go("Talent")
  await process_frame
  await process_frame
+ var footer=game.get_node_or_null("AdvanceWeek")
+ if not check(footer!=null and footer.is_visible_in_tree() and footer.get_parent()==game,"Advance Week button missing or inside scroll"): return
+ if not check(footer.get_global_rect().end.y<=game.size.y and footer.get_global_rect().position.y>=0,"Advance Week button outside viewport"): return
+ var first_week=game.week
+ footer.pressed.emit()
+ if not check(game.week==first_week+1,"Advance Week button did not advance time"): return
+ game.go("Talent")
+ await process_frame
+ await process_frame
  if not check(game.root_box.get_combined_minimum_size().x<=680,"Talent controls exceed portrait width"): return
  if not check(game.talent.size()==23533 and game.actors.size()>15000,"Real actors missing"): return
  game.sort_key="skill"
