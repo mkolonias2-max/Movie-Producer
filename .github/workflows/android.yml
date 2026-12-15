@@ -5,61 +5,38 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  roster:
-    name: Import ${{ matrix.role }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        role: [Actor, Director, Writer, Cinematographer, Editor, Composer, Producer]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/cache/restore@v4
-        id: role-cache
-        with:
-          path: data/parts/${{ matrix.role }}.json
-          key: talent-role-v2-${{ matrix.role }}
-      - name: Fetch individual role
-        if: steps.role-cache.outputs.cache-hit != 'true'
-        run: python tools/import_talent.py "${{ matrix.role }}"
-      - uses: actions/cache/save@v4
-        if: steps.role-cache.outputs.cache-hit != 'true'
-        with:
-          path: data/parts/${{ matrix.role }}.json
-          key: talent-role-v2-${{ matrix.role }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: talent-${{ matrix.role }}
-          path: data/parts/${{ matrix.role }}.json
-          if-no-files-found: error
   android:
-    needs: roster
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Restore complete validated real talent database
+        uses: actions/cache/restore@v4
+        id: roster
         with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
+          path: data/talent.json
+          key: talent-complete-23533-v1
+      - name: Download previously validated database artifact
+        if: steps.roster.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
         with:
-          pattern: talent-*
-          path: data/parts
-          merge-multiple: true
-      - name: Merge and validate talent database
+          name: Complete-talent-database
+          path: data
+          run-id: 49653878015
+          github-token: ${{ github.token }}
+      - name: Verify database and portrait references
         run: |
-          python tools/import_talent.py --merge
-          python -c "import json; d=json.load(open('data/talent.json')); assert len(d)>=5000; print(len(d), 'real people')"
-          rm -rf data/parts
+          python3 -c "import json; d=json.load(open('data/talent.json')); assert len(d)==23533; assert len({p['id'] for p in d})==23533; assert sum(bool(p['photo']) for p in d)==17331; print(len(d),'real people, validated')"
+      - uses: actions/cache/save@v4
+        if: steps.roster.outputs.cache-hit != 'true'
+        with:
+          path: data/talent.json
+          key: talent-complete-23533-v1
       - uses: actions/upload-artifact@v4
         with:
           name: Complete-talent-database
@@ -69,7 +46,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Godot 4.3 and Android export templates
+      - name: Install Godot 4.4.1 and Android export templates
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
@@ -79,24 +56,32 @@ jobs:
             SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
           fi
           test -x "$SDKMANAGER"
-          "$SDKMANAGER" 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          unzip -q Godot_v4.3-stable_linux.x86_64.zip
-          sudo install -m 755 Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          unzip -q Godot_v4.3-stable_export_templates.tpz
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-          mv templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          "$SDKMANAGER" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q Godot_v4.4.1-stable_linux.x86_64.zip
+          sudo install -m 755 Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz
+          unzip -q Godot_v4.4.1-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.4.1.stable
+          mv templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
           mkdir -p ~/.config/godot ~/.android build
           test -f ~/.android/debug.keystore || keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
-          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.3.tres
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.4.tres
       - name: Import and check project
         run: |
           godot --headless --editor --path . --import
           godot --headless --path . --script res://main.gd --check-only
           godot --headless --path . --quit-after 5
       - name: Export APK
-        run: godot --headless --path . --export-debug Android build/AboveTheLine.apk
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
+          godot --headless --verbose --path . --export-debug Android build/AboveTheLine.apk
+          test -s build/AboveTheLine.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AboveTheLine.apk
+          python3 -c "import zipfile; z=zipfile.ZipFile('build/AboveTheLine.apk'); assert 'assets/data/talent.json' in z.namelist(); print('Roster embedded in APK')"
       - uses: actions/upload-artifact@v4
         with:
           name: AboveTheLine-Android
