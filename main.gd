@@ -99,7 +99,8 @@ func label(parent,t,sz=22):
 func btn(parent,t,fn):
  var b=Button.new()
  b.text=t
- b.custom_minimum_size=Vector2(0,52)
+ b.custom_minimum_size=Vector2(0,64)
+ b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
  b.add_theme_font_size_override("font_size",21)
  b.mouse_filter=Control.MOUSE_FILTER_PASS
  b.action_mode=BaseButton.ACTION_MODE_BUTTON_RELEASE
@@ -124,14 +125,17 @@ func draw_ui():
  add_child(root_box)
  var header=HBoxContainer.new()
  root_box.add_child(header)
- var title=label(header,agency.to_upper()+"  /  WEEK "+str(week),26)
+ var title=label(header,agency.to_upper()+"\nWEEK "+str(week),28)
  title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
  btn(header,"Next week",advance_week)
- label(root_box,"Capital %s   |   Reputation %d   |   Clients %d/%d   |   Offers %d" % [cash(money),rep,clients.size(),capacity(),offers.size()],20)
- var nav=HBoxContainer.new()
+ label(root_box,"Capital %s  ·  Reputation %d\nClients %d/%d  ·  Offers %d" % [cash(money),rep,clients.size(),capacity(),offers.size()],23)
+ var nav=GridContainer.new()
+ nav.columns=3
  root_box.add_child(nav)
  for n in ["Dashboard","Talent","Clients","Casting","Offers","Diary"]:
-  btn(nav,n,go.bind(n)).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+  var tab=btn(nav,n,go.bind(n))
+  tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+  tab.disabled=n==screen
  toolbar=VBoxContainer.new()
  root_box.add_child(toolbar)
  scroller=ScrollContainer.new()
@@ -232,28 +236,30 @@ func roster():
  toolbar.add_child(controls)
  btn(controls,"First",set_page.bind(0)).disabled=page==0
  btn(controls,"Prev",set_page.bind(page-1)).disabled=page==0
- var count=label(controls,"%d actors | %d / %d" % [matches.size(),page+1,pages],20)
+ var count=label(controls,"%d actors\n%d / %d" % [matches.size(),page+1,pages],20)
  count.size_flags_horizontal=Control.SIZE_EXPAND_FILL
  btn(controls,"Next",set_page.bind(page+1)).disabled=page>=pages-1
  btn(controls,"Last",set_page.bind(pages-1)).disabled=page>=pages-1
  var headers=HBoxContainer.new()
  toolbar.add_child(headers)
- for pair in [["Name","name"],["Craft","skill"],["Fame","fame"],["Signing cost","fee"]]:
+ for pair in [["Name","name"],["Craft","skill"],["Fame","fame"],["Cost","fee"]]:
   var h=btn(headers,pair[0]+((" ↓" if sort_desc else " ↑") if sort_key==pair[1] else ""),sort_by.bind(pair[1]))
   h.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-  h.size_flags_stretch_ratio=2.7 if pair[1]=="name" else 1.0
+  h.size_flags_stretch_ratio=2.3 if pair[1]=="name" else (1.3 if pair[1]=="fee" else 0.8)
  for p in matches.slice(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE):
   var line=HBoxContainer.new()
   line.mouse_filter=Control.MOUSE_FILTER_PASS
   body.add_child(line)
   var b=btn(line,p.name,profile.bind(p,false))
   b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-  b.size_flags_stretch_ratio=2.7
+  b.size_flags_stretch_ratio=2.3
   b.clip_text=true
   b.alignment=HORIZONTAL_ALIGNMENT_LEFT
-  for v in [str(int(p.skill)),str(int(p.fame)),cash(quote(p))]:
-   var l=label(line,v)
+  for i in range(3):
+   var v=[str(int(p.skill)),str(int(p.fame)),cash(quote(p))][i]
+   var l=label(line,v,20)
    l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+   l.size_flags_stretch_ratio=1.3 if i==2 else 0.8
    l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 func sign_client(p):
  if clients.has(p.id) or clients.size()>=capacity() or money<quote(p): return false
@@ -297,7 +303,7 @@ func profile(p,owned):
  var photo=String(p.get("photo",""))
  if not photo.is_empty():
   portrait=TextureRect.new()
-  portrait.custom_minimum_size=Vector2(200,220)
+  portrait.custom_minimum_size=Vector2(200,300)
   portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
   portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
   body.add_child(portrait)
@@ -345,7 +351,8 @@ func client_list():
   btn(body,"Scout actors",go.bind("Talent"))
  for c in clients.values():
   var status="Booked" if busy(c.id) else "Available"
-  btn(body,"%s | Craft %d | Fame %d | Trust %d | %s" % [c.name,c.skill,c.fame,c.trust,status],profile.bind(c,true))
+  btn(body,c.name,profile.bind(c,true))
+  label(body,"Craft %d  ·  Fame %d  ·  Trust %d  ·  %s" % [c.skill,c.fame,c.trust,status],20)
 func busy(id):
  for j in jobs:
   if j.client==id: return true
@@ -384,6 +391,8 @@ func casting():
   label(body,"Sign clients before submitting auditions.")
   return
  var selector=OptionButton.new()
+ selector.fit_to_longest_item=false
+ selector.custom_minimum_size.y=64
  toolbar.add_child(selector)
  var keys=clients.keys()
  if not clients.has(selected_client): selected_client=keys[0]
@@ -398,8 +407,9 @@ func casting():
  var available=roles.duplicate()
  available.sort_custom(func(a,b): return fit(c,a)>fit(c,b))
  for r in available:
-  label(body,"%s | %s | %s | %s" % [r.title,r.studio,r.genre,TYPES[int(r.tier)]],21)
-  label(body,"%s | %d weeks | Estimated audition chance %d%%" % [cash(r.pay),r.duration,fit(c,r)],19)
+  label(body,r.title+" — "+TYPES[int(r.tier)],26)
+  label(body,r.studio+"  ·  "+r.genre,21)
+  label(body,"%s  ·  %d weeks\nEstimated audition chance: %d%%" % [cash(r.pay),r.duration,fit(c,r)],22)
   var b=btn(body,"Submit audition ($150)",submit.bind(c.id,r.id))
   b.disabled=busy(c.id) or pending(c.id,r.id) or money<150
 func submit(id,rid):
@@ -419,6 +429,8 @@ func offer_screen():
   return
  offer_index=clampi(offer_index,0,offers.size()-1)
  var sel=OptionButton.new()
+ sel.fit_to_longest_item=false
+ sel.custom_minimum_size.y=64
  toolbar.add_child(sel)
  for o in offers: sel.add_item(clients.get(o.client,{}).get("name","Client")+" — "+o.role.title)
  sel.select(offer_index)
