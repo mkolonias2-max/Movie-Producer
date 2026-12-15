@@ -136,7 +136,10 @@ func scripts():
  if not project.is_empty():
   label(body,"You already own "+project.title+". Finish or abandon it before acquiring another screenplay.")
   return
- btn(body,"Refresh market (+1 week)",func(): week+=1; generate_market(); go("Scripts"))
+ btn(body,"Refresh market (+1 week)",func():
+  week+=1
+  generate_market()
+  go("Scripts"))
  btn(body,"Develop an original screenplay ($80,000 / 8 weeks)",func(): 
   if money>=80000:
    money-=80000
@@ -164,14 +167,22 @@ func package():
   return
  var title_edit=LineEdit.new()
  title_edit.text=project.title
- title_edit.text_submitted.connect(func(t): project.title=t; save_game())
+ title_edit.text_submitted.connect(func(t):
+  project.title=t
+  save_game())
  body.add_child(title_edit)
  for i in range(SLOTS.size()):
   var key=SLOTS[i]
   var n=cast.get(key,{}).get("name","Unattached")
-  btn(body,key+"  /  "+n,func(): slot=i; go("Talent"))
+  btn(body,key+"  /  "+n,func():
+   slot=i
+   go("Talent"))
  btn(body,"Pitch package",func(): go("Studios"))
- btn(body,"Abandon project (rights sunk)",func(): project={}; cast={}; offers=[]; go("Scripts"))
+ btn(body,"Abandon project (rights sunk)",func():
+  project={}
+  cast={}
+  offers=[]
+  go("Scripts"))
 func roster():
  label(body,"TALENT DATABASE — "+SLOTS[slot],26)
  if project.is_empty() or project.has("deal"):
@@ -180,7 +191,10 @@ func roster():
  var input=LineEdit.new()
  input.placeholder_text="Search real people by name, then submit"
  input.text=search
- input.text_submitted.connect(func(t): search=t; page=0; draw_ui())
+ input.text_submitted.connect(func(t):
+  search=t
+  page=0
+  draw_ui())
  body.add_child(input)
  var matches=[]
  for p in talent:
@@ -188,9 +202,14 @@ func roster():
  label(body,"%d matching people" % matches.size())
  var pages=HBoxContainer.new()
  body.add_child(pages)
- btn(pages,"Previous",func(): page=max(0,page-1); draw_ui())
+ btn(pages,"Previous",func():
+  page=max(0,page-1)
+  draw_ui())
  label(pages,"Page "+str(page+1))
- btn(pages,"Next",func(): if page*40+40<matches.size(): page+=1; draw_ui())
+ btn(pages,"Next",func():
+  if page*40+40<matches.size():
+   page+=1
+   draw_ui())
  for p in matches.slice(page*40,page*40+40):
   btn(body,"%s  |  Craft %d  |  Draw %d  |  %s" % [p.name,p.skill,p.fame,cash(fee(p))],func(): talent_detail(p))
 func talent_detail(p):
