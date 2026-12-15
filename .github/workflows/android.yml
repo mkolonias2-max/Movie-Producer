@@ -82,7 +82,7 @@ jobs:
           godot --headless --editor --path . --import
           godot --headless --path . --script res://main.gd --check-only
           godot --headless --path . --quit-after 5
-      - name: Test studio offer acceptance and talent UI
+      - name: Test agency career and comedy events
         run: |
           export XDG_DATA_HOME="$(mktemp -d)"
           godot --headless --path . --script tests/career_ui_test.gd 2>&1 | tee /tmp/career-ui-test.log
@@ -94,12 +94,12 @@ jobs:
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/above-the-line-debug.keystore"
-          godot --headless --verbose --path . --export-debug Android build/AboveTheLine.apk
-          test -s build/AboveTheLine.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AboveTheLine.apk
-          python3 -c "import zipfile; z=zipfile.ZipFile('build/AboveTheLine.apk'); assert 'assets/data/talent.json' in z.namelist(); print('Roster embedded in APK')"
+          godot --headless --verbose --path . --export-debug Android build/TheAgency.apk
+          test -s build/TheAgency.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/TheAgency.apk
+          python3 -c "import zipfile; z=zipfile.ZipFile('build/TheAgency.apk'); assert 'assets/data/talent.json' in z.namelist(); print('Roster embedded in APK')"
       - uses: actions/upload-artifact@v4
         with:
-          name: AboveTheLine-v0.1.1-Android
-          path: build/AboveTheLine.apk
+          name: TheAgency-v0.2.0-Android
+          path: build/TheAgency.apk
           if-no-files-found: error
