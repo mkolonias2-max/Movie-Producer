@@ -7,14 +7,14 @@ permissions:
   contents: read
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: talent
         with:
           path: data/talent.json
@@ -25,26 +25,42 @@ jobs:
       - name: Validate roster
         run: |
           python -c "import json; d=json.load(open('data/talent.json')); assert len(d)>=5000; print(len(d), 'people')"
+      - name: Save validated talent database immediately
+        if: steps.talent.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data/talent.json
+          key: talent-wikidata-v1
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Install Godot 4.3 and Android export templates
         run: |
-          sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'ndk;23.2.8568313' 'cmake;3.10.2.4988404'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          export ANDROID_HOME="$SDK"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          fi
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
-          mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          sudo install -m 755 Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
           wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           unzip -q Godot_v4.3-stable_export_templates.tpz
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
           mv templates/* ~/.local/share/godot/export_templates/4.3.stable/
           mkdir -p ~/.config/godot ~/.android build
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
+          test -f ~/.android/debug.keystore || keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.3.tres
       - name: Import and check project
-        run: godot --headless --editor --path . --import
+        run: |
+          godot --headless --editor --path . --import
+          godot --headless --path . --script res://main.gd --check-only
+          godot --headless --path . --quit-after 5
       - name: Export APK
         run: godot --headless --path . --export-debug Android build/AboveTheLine.apk
       - uses: actions/upload-artifact@v4
