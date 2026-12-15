@@ -23,6 +23,12 @@ var screen = "Scripts"
 var slot = 0
 var search = ""
 var page = 0
+const PAGE_SIZE = 12
+var sort_key = "fame"
+var sort_desc = true
+var offer_index = 0
+var toolbar: VBoxContainer
+var scroller: ScrollContainer
 var root: VBoxContainer
 var body: VBoxContainer
 var status: Label
@@ -37,6 +43,8 @@ func _ready():
  load_talent()
  if not load_game():
   generate_market()
+ if project.has("deal"): screen="Production"
+ elif not project.is_empty(): screen="Package"
  draw_ui()
 func load_talent():
  if FileAccess.file_exists("res://data/talent.json"):
@@ -78,6 +86,7 @@ func go(s):
  screen=s
  page=0
  search=""
+ offer_index=0
  save_game()
  draw_ui()
 func label(parent,t,sz=22):
@@ -90,7 +99,9 @@ func label(parent,t,sz=22):
 func btn(parent,t,fn):
  var b=Button.new()
  b.text=t
- b.custom_minimum_size=Vector2(0,46)
+ b.custom_minimum_size=Vector2(0,54)
+ b.mouse_filter=Control.MOUSE_FILTER_PASS
+ b.action_mode=BaseButton.ACTION_MODE_BUTTON_RELEASE
  b.add_theme_font_size_override("font_size",20)
  b.pressed.connect(fn)
  parent.add_child(b)
@@ -117,11 +128,20 @@ func draw_ui():
  root.add_child(nav)
  for s in ["Scripts","Package","Talent","Studios","Production","Filmography"]:
   btn(nav,s,go.bind(s)).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ toolbar=VBoxContainer.new()
+ root.add_child(toolbar)
  var sc=ScrollContainer.new()
+ scroller=sc
+ sc.scroll_deadzone=16
+ sc.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+ sc.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
  sc.size_flags_vertical=Control.SIZE_EXPAND_FILL
  root.add_child(sc)
+ var bar=sc.get_v_scroll_bar()
+ bar.custom_minimum_size.x=24
  body=VBoxContainer.new()
  body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ body.mouse_filter=Control.MOUSE_FILTER_PASS
  body.add_theme_constant_override("separation",8)
  sc.add_child(body)
  match screen:
@@ -183,36 +203,97 @@ func package():
   cast={}
   offers=[]
   go("Scripts"))
+func filtered_talent():
+ var matches=[]
+ var needle=search.strip_edges().to_lower()
+ for p in talent:
+  if ROLES[slot] in p.roles and (needle.is_empty() or needle in p.name.to_lower()):
+   matches.append(p)
+ matches.sort_custom(func(a,b):
+  var av=a.name.to_lower() if sort_key=="name" else (fee(a) if sort_key=="fee" else float(a.get(sort_key,0)))
+  var bv=b.name.to_lower() if sort_key=="name" else (fee(b) if sort_key=="fee" else float(b.get(sort_key,0)))
+  if av==bv: return a.name.naturalnocasecmp_to(b.name)<0
+  return av>bv if sort_desc else av<bv)
+ return matches
+func choose_sort(key):
+ if sort_key==key:
+  sort_desc=not sort_desc
+ else:
+  sort_key=key
+  sort_desc=key!="name" and key!="fee"
+ page=0
+ draw_ui()
 func roster():
- label(body,"TALENT DATABASE — "+SLOTS[slot],26)
  if project.is_empty() or project.has("deal"):
   label(body,"Acquire an unsigned project to attach talent.")
   return
+ var filters=HBoxContainer.new()
+ toolbar.add_child(filters)
+ var roles=OptionButton.new()
+ roles.custom_minimum_size=Vector2(190,54)
+ for item in SLOTS: roles.add_item(item)
+ roles.select(slot)
+ roles.item_selected.connect(func(i):
+  slot=i
+  page=0
+  draw_ui())
+ filters.add_child(roles)
  var input=LineEdit.new()
- input.placeholder_text="Search real people by name, then submit"
+ input.placeholder_text="Search by name"
  input.text=search
+ input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ filters.add_child(input)
+ var search_button=btn(filters,"Search",func():
+  search=input.text
+  page=0
+  draw_ui())
  input.text_submitted.connect(func(t):
   search=t
   page=0
   draw_ui())
- body.add_child(input)
- var matches=[]
- for p in talent:
-  if ROLES[slot] in p.roles and (search.is_empty() or search.to_lower() in p.name.to_lower()): matches.append(p)
- label(body,"%d matching people" % matches.size())
- var pages=HBoxContainer.new()
- body.add_child(pages)
- btn(pages,"Previous",func():
-  page=max(0,page-1)
+ btn(filters,"Clear",func():
+  search=""
+  page=0
   draw_ui())
- label(pages,"Page "+str(page+1))
- btn(pages,"Next",func():
-  if page*40+40<matches.size():
-   page+=1
-   draw_ui())
- for p in matches.slice(page*40,page*40+40):
-  btn(body,"%s  |  Craft %d  |  Draw %d  |  %s" % [p.name,p.skill,p.fame,cash(fee(p))],func(): talent_detail(p))
+ var matches=filtered_talent()
+ var pages=max(1,ceili(float(matches.size())/PAGE_SIZE))
+ page=clampi(page,0,pages-1)
+ var controls=HBoxContainer.new()
+ toolbar.add_child(controls)
+ btn(controls,"First",func(): set_talent_page(0)).disabled=page==0
+ btn(controls,"Previous",func(): set_talent_page(page-1)).disabled=page==0
+ var count=label(controls,"%s  |  %d / %d  |  %d people" % [SLOTS[slot],page+1,pages,matches.size()],19)
+ count.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ count.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+ btn(controls,"Next",func(): set_talent_page(page+1)).disabled=page>=pages-1
+ btn(controls,"Last",func(): set_talent_page(pages-1)).disabled=page>=pages-1
+ var headers=HBoxContainer.new()
+ toolbar.add_child(headers)
+ for pair in [["Name","name"],["Craft","skill"],["Draw","fame"],["Quote","fee"]]:
+  var heading=pair[0]+(" ↓" if sort_desc else " ↑") if sort_key==pair[1] else pair[0]
+  var h=btn(headers,heading,choose_sort.bind(pair[1]))
+  h.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+  h.size_flags_stretch_ratio=2.8 if pair[1]=="name" else 1.0
+ if matches.is_empty(): label(body,"No matching talent.")
+ for p in matches.slice(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE):
+  var line=HBoxContainer.new()
+  line.mouse_filter=Control.MOUSE_FILTER_PASS
+  body.add_child(line)
+  var name_button=btn(line,p.name,talent_detail.bind(p))
+  name_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+  name_button.size_flags_stretch_ratio=2.8
+  name_button.clip_text=true
+  name_button.alignment=HORIZONTAL_ALIGNMENT_LEFT
+  for value in [str(int(p.skill)),str(int(p.fame)),cash(fee(p))]:
+   var cell=label(line,value,22)
+   cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+   cell.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+func set_talent_page(value):
+ page=max(0,value)
+ draw_ui()
 func talent_detail(p):
+ toolbar.hide()
+ scroller.scroll_vertical=0
  for c in body.get_children():
   body.remove_child(c)
   c.queue_free()
@@ -262,47 +343,100 @@ func talent_detail(p):
  btn(body,"Back to talent",draw_ui)
 func studios():
  if project.is_empty(): label(body,"Acquire a screenplay first."); return
- if project.has("deal"): label(body,"Contract signed."); return
+ if project.has("deal"):
+  label(body,"Contract signed with "+project.deal.name+".")
+  btn(body,"Continue production",go.bind("Production"))
+  return
  if not cast.has("Director") or not cast.has("Lead"):
-  label(body,"Attach a director and a lead actor before pitching."); return
+  label(body,"Attach a director and a lead actor before pitching.")
+  btn(body,"Return to package",go.bind("Package"))
+  return
  if offers.is_empty():
-  btn(body,"Send package to studios (+2 weeks)",func(): 
-   week+=2
-   for s in STUDIOS:
-    if rng.randf()*100 < project.quality*0.42+cast.Lead.fame*0.30+rep*0.25:
-     var demand="None"
-     if rng.randi_range(0,100)>s[2]: demand=["Rewrite ending","Replace lead","Replace director"].pick_random()
-     offers.append({"name":s[0],"marketing":s[1],"respect":s[2],"release":s[3],"share":rng.randi_range(8,28),"demand":demand,"advance":budget()*0.045,"indie":false})
-   if offers.is_empty(): report="Every studio passed. Repackage and try again."
-   go("Studios"))
-  label(body,report)
- for o in offers:
-  label(body,"%s — %d%% net profit, fee %s, demand: %s" % [o.name,o.share,cash(o.advance),o.demand])
-  btn(body,"Accept "+o.name,func(): sign(o))
-  btn(body,"Counteroffer "+o.name+" (more backend, creative control)",func():
-   if rng.randi_range(0,100)<rep+o.respect/3:
-    o.share+=5
-    o.demand="None"
-   else: offers.erase(o)
-   go("Studios"))
- btn(body,"Self-finance and release independently ("+cash(budget()*1.25)+")",func():
-  if money>=budget()*1.25:
-   sign({"name":"Independent","marketing":40,"respect":100,"release":70,"share":100,"demand":"None","advance":0,"indie":true}))
-func sign(o):
+  btn(body,"Send package to studios (+2 weeks)",pitch_studios)
+  if not report.is_empty(): label(body,report)
+ else:
+  offer_index=clampi(offer_index,0,offers.size()-1)
+  var select_offer=OptionButton.new()
+  select_offer.custom_minimum_size=Vector2(0,56)
+  for offer in offers:
+   select_offer.add_item("%s — %d%% net profit" % [offer.name,offer.share])
+  select_offer.select(offer_index)
+  select_offer.item_selected.connect(func(i):
+   offer_index=i
+   draw_ui())
+  toolbar.add_child(select_offer)
+  var nav=HBoxContainer.new()
+  toolbar.add_child(nav)
+  btn(nav,"Previous offer",func():
+   offer_index=max(0,offer_index-1)
+   draw_ui()).disabled=offer_index==0
+  var count=label(nav,"Offer %d of %d" % [offer_index+1,offers.size()])
+  count.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+  count.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+  btn(nav,"Next offer",func():
+   offer_index=min(offers.size()-1,offer_index+1)
+   draw_ui()).disabled=offer_index>=offers.size()-1
+  var o=offers[offer_index]
+  label(body,o.name,32)
+  label(body,"Producer fee: %s  |  Net profit participation: %d%%" % [cash(o.advance),o.share],24)
+  label(body,"Studio demand: "+o.demand,24)
+  label(body,"Marketing capacity %d  |  Release strategy %d  |  Creative freedom %d" % [o.marketing,o.release,o.respect])
+  btn(body,"ACCEPT OFFER — "+o.name,accept_offer.bind(o.duplicate(true)))
+  btn(body,"Counteroffer (more backend, creative control)",counter_offer.bind(offer_index))
+  if not report.is_empty(): label(body,report)
+ var independent=btn(body,"Self-finance and release independently ("+cash(budget()*1.25)+")",accept_independent)
+ independent.disabled=money<budget()*1.25
+ if independent.disabled: label(body,"Insufficient capital for independent release.",18)
+func pitch_studios():
+ week+=2
+ report=""
+ for s in STUDIOS:
+  if rng.randf()*100 < project.quality*0.42+cast.Lead.fame*0.30+rep*0.25:
+   var demand="None"
+   if rng.randi_range(0,100)>s[2]: demand=["Rewrite ending","Replace lead","Replace director"].pick_random()
+   offers.append({"name":s[0],"marketing":s[1],"respect":s[2],"release":s[3],"share":rng.randi_range(8,28),"demand":demand,"advance":budget()*0.045,"indie":false})
+ if offers.is_empty(): report="Every studio passed. Repackage and try again."
+ go("Studios")
+func counter_offer(i):
+ if i<0 or i>=offers.size(): return
+ var o=offers[i]
+ if rng.randi_range(0,100)<rep+o.respect/3:
+  o.share+=5
+  o.demand="None"
+  report=o.name+" accepted your counteroffer."
+ else:
+  report=o.name+" withdrew its offer."
+  offers.remove_at(i)
+ offer_index=clampi(i,0,max(0,offers.size()-1))
+ save_game()
+ draw_ui()
+func accept_independent():
+ if money>=budget()*1.25:
+  accept_offer({"name":"Independent","marketing":40,"respect":100,"release":70,"share":100,"demand":"None","advance":0,"indie":true})
+func accept_offer(o):
+ if project.is_empty() or project.has("deal"): return
+ if not cast.has("Director") or not cast.has("Lead"):
+  report="A director and lead are required."
+  draw_ui()
+  return
+ if o.indie and money<budget()*1.25: return
  if o.demand=="Rewrite ending": project.quality=max(20,project.quality+rng.randi_range(-18,8))
  if o.demand in ["Replace lead","Replace director"]:
   var key="Lead" if o.demand=="Replace lead" else "Director"
   var role="Actor" if key=="Lead" else "Director"
+  var excluded=[]
+  for p in cast.values(): excluded.append(p.id)
   var pool=[]
   for p in talent:
-   if role in p.roles and p.id!=cast[key].id: pool.append(p)
+   if role in p.roles and not p.id in excluded: pool.append(p)
   if not pool.is_empty(): cast[key]=pool.pick_random()
  project.deal=o.duplicate(true)
  project.stage=0
  project.cost=budget()
  if o.indie: money-=project.cost*1.25
  else: money+=o.advance
- offers=[]
+ offers.clear()
+ report="Contract signed with "+o.name+". Production is greenlit."
  go("Production")
 func production():
  if not project.has("deal"): label(body,"Sign a distribution/financing deal first."); return
