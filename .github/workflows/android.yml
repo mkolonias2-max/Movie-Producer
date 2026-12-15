@@ -46,6 +46,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/cache/restore@v4
+        id: signing
+        with:
+          path: ~/.android/above-the-line-debug.keystore
+          key: above-the-line-debug-signing-v1
       - name: Install Godot 4.4.1 and Android export templates
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -65,25 +70,36 @@ jobs:
           mkdir -p ~/.local/share/godot/export_templates/4.4.1.stable
           mv templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
           mkdir -p ~/.config/godot ~/.android build
-          test -f ~/.android/debug.keystore || keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
-          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.4.tres
+          test -f ~/.android/above-the-line-debug.keystore || keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/above-the-line-debug.keystore -storepass android -dname 'CN=Android Debug,O=Android,C=US' -validity 10000
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/above-the-line-debug.keystore" > ~/.config/godot/editor_settings-4.4.tres
+      - uses: actions/cache/save@v4
+        if: steps.signing.outputs.cache-hit != 'true'
+        with:
+          path: ~/.android/above-the-line-debug.keystore
+          key: above-the-line-debug-signing-v1
       - name: Import and check project
         run: |
           godot --headless --editor --path . --import
           godot --headless --path . --script res://main.gd --check-only
           godot --headless --path . --quit-after 5
+      - name: Test studio offer acceptance and talent UI
+        run: |
+          export XDG_DATA_HOME="$(mktemp -d)"
+          godot --headless --path . --script tests/career_ui_test.gd 2>&1 | tee /tmp/career-ui-test.log
+          grep -q 'PASS: talent sorting' /tmp/career-ui-test.log
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' /tmp/career-ui-test.log; then exit 1; fi
       - name: Export APK
         env:
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/above-the-line-debug.keystore"
           godot --headless --verbose --path . --export-debug Android build/AboveTheLine.apk
           test -s build/AboveTheLine.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs build/AboveTheLine.apk
           python3 -c "import zipfile; z=zipfile.ZipFile('build/AboveTheLine.apk'); assert 'assets/data/talent.json' in z.namelist(); print('Roster embedded in APK')"
       - uses: actions/upload-artifact@v4
         with:
-          name: AboveTheLine-Android
+          name: AboveTheLine-v0.1.1-Android
           path: build/AboveTheLine.apk
           if-no-files-found: error
