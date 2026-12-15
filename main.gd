@@ -120,14 +120,13 @@ func draw_ui():
  root_box.offset_left=20
  root_box.offset_right=-20
  root_box.offset_top=10
- root_box.offset_bottom=-10
+ root_box.offset_bottom=-112
  root_box.add_theme_constant_override("separation",7)
  add_child(root_box)
  var header=HBoxContainer.new()
  root_box.add_child(header)
  var title=label(header,agency.to_upper()+"\nWEEK "+str(week),28)
  title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
- btn(header,"Next week",advance_week)
  label(root_box,"Capital %s  ·  Reputation %d\nClients %d/%d  ·  Offers %d" % [cash(money),rep,clients.size(),capacity(),offers.size()],23)
  var nav=GridContainer.new()
  nav.columns=3
@@ -157,6 +156,26 @@ func draw_ui():
   "Casting": casting()
   "Offers": offer_screen()
   "Diary": diary()
+ var footer=btn(self,"ADVANCE WEEK  →  "+str(week+1) if event.is_empty() else "RESOLVE AGENCY EVENT  →",advance_week)
+ footer.name="AdvanceWeek"
+ footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+ footer.offset_left=20
+ footer.offset_right=-20
+ footer.offset_top=-96
+ footer.offset_bottom=-16
+ footer.custom_minimum_size=Vector2(0,80)
+ footer.add_theme_font_size_override("font_size",28)
+ var style=StyleBoxFlat.new()
+ style.bg_color=Color("#b28a48")
+ style.set_corner_radius_all(12)
+ footer.add_theme_stylebox_override("normal",style)
+ var pressed=style.duplicate()
+ pressed.bg_color=Color("#876633")
+ footer.add_theme_stylebox_override("pressed",pressed)
+ footer.add_theme_stylebox_override("hover",style)
+ footer.add_theme_color_override("font_color",Color("#10101a"))
+ footer.add_theme_color_override("font_hover_color",Color("#10101a"))
+ footer.add_theme_color_override("font_pressed_color",Color("#10101a"))
 func capacity():
  return 5+int(rep/15)
 func dashboard():
