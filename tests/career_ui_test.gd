@@ -33,10 +33,10 @@ func run_test():
  await process_frame
  if not check(game.root_box.get_combined_minimum_size().x<=680,"Talent controls exceed portrait width"): return
  if not check(game.talent.size()==23533 and game.actors.size()>15000,"Real actors missing"): return
- game.sort_key="skill"
+ game.sort_key="Charisma"
  var people=game.filtered()
  for i in range(1,people.size()):
-  if not check(people[i-1].skill>=people[i].skill,"Craft sort failed"): return
+  if not check(game.stat(people[i-1],"Charisma")>=game.stat(people[i],"Charisma"),"Charisma sort failed"): return
  var p={}
  for a in people:
   if a.fame<=67:
@@ -46,6 +46,24 @@ func run_test():
  if not check(game.sign_client(p),"Signing failed"): return
  if not check(game.clients.has(p.id),"Client missing"): return
  var r=game.roles[0]
+ r.required_skill="Horse riding"
+ r.skill_min=60
+ var client=game.clients[p.id]
+ client.abilities["Horse riding"]=0
+ if not check(game.fit(client,r)==0 and not game.submit(p.id,r.id),"Missing riding skill did not block casting"): return
+ client.abilities["Horse riding"]=80
+ if not check(game.qualified(client,r),"Qualified rider blocked"): return
+ for k in r.requirements: client.attributes[k]=35
+ var low=game.fit(client,r)
+ for k in r.requirements: client.attributes[k]=95
+ if not check(game.fit(client,r)>low,"Attributes do not affect role fit"): return
+ game.profile_train_key="Memorisation"
+ client.attributes["Memorisation"]=50
+ game.coach(p.id)
+ if not check(client.attributes["Memorisation"]>50,"Targeted coaching failed"): return
+ var trained=client.attributes["Memorisation"]
+ game.coach(p.id)
+ if not check(client.attributes["Memorisation"]==trained,"Repeated training in same week"): return
  if not check(game.submit(p.id,r.id),"Audition submission failed"): return
  if not check(not game.submit(p.id,r.id),"Duplicate audition accepted"): return
  game.auditions=[]
