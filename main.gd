@@ -4,6 +4,27 @@ const STUDIOS=["Universal Pictures","Warner Bros. Pictures","Paramount Pictures"
 const TYPES=["Guest","Supporting","Lead"]
 const SAVE="user://agency-career.json"
 const PAGE_SIZE=12
+const ATTRS=["Charisma","Adaptability","Physical Acumen","Memorisation","Consistency","Emotional Range","Comic Timing","Improvisation","Vocal Control","Screen Presence","Chemistry","Professionalism"]
+const SKILLS=["Bicycle riding","Horse riding","Motorcycle riding","Stunt performance","Stage combat","Swimming","Dancing","Singing","Accent work","Instrument playing","Driving","Martial arts"]
+const STYLES={
+ "Drama":["Emotional Range","Vocal Control","Consistency","Chemistry"],
+ "Comedy":["Comic Timing","Improvisation","Charisma","Chemistry"],
+ "Action":["Physical Acumen","Adaptability","Screen Presence","Consistency"],
+ "Thriller":["Emotional Range","Screen Presence","Adaptability","Consistency"],
+ "Horror":["Emotional Range","Physical Acumen","Vocal Control","Adaptability"],
+ "Sci-fi":["Adaptability","Memorisation","Physical Acumen","Screen Presence"],
+ "Romance":["Chemistry","Charisma","Emotional Range","Screen Presence"]}
+const ARCHETYPES={
+ "Character actor":["Adaptability","Emotional Range","Vocal Control"],
+ "Natural comedian":["Comic Timing","Improvisation","Charisma"],
+ "Action specialist":["Physical Acumen","Consistency","Screen Presence"],
+ "Leading presence":["Screen Presence","Charisma","Chemistry"],
+ "Technical performer":["Memorisation","Consistency","Professionalism"],
+ "Versatile performer":["Adaptability","Improvisation","Emotional Range"],
+ "Ensemble specialist":["Chemistry","Professionalism","Consistency"]}
+var skill_filter="Any"
+var affordable_only=false
+var profile_train_key="Charisma"
 const COMEDY=[
  ["The invisible co-star","Casting demands chemistry with a tennis ball. The tennis ball already has a better trailer.","Book a rehearsal","Ask for a human scene partner",350,4,-1,0,1],
  ["The prestige sandwich","The producer offers exposure, artistic fulfillment and half a sandwich. The other half is contingent on box office.","Insist on a proper fee","Charm the producer over lunch",0,3,-1,-1,2],
@@ -55,7 +76,37 @@ func load_talent():
  var parsed=JSON.parse_string(FileAccess.get_file_as_string("res://data/talent.json"))
  if parsed is Array: talent=parsed
  for p in talent:
-  if "Actor" in p.roles: actors.append(p)
+  if "Actor" in p.roles:
+   ensure_actor(p)
+   actors.append(p)
+func ensure_actor(p):
+ if p.has("attributes") and p.has("abilities"): return
+ var local=RandomNumberGenerator.new()
+ local.seed=abs(hash(str(p.id)+"-agency-profile-v1"))
+ var archetypes=ARCHETYPES.keys()
+ p.archetype=archetypes[local.randi_range(0,archetypes.size()-1)]
+ p.attributes={}
+ for k in ATTRS:
+  var bonus=20 if k in ARCHETYPES[p.archetype] else 0
+  p.attributes[k]=clampi(local.randi_range(32,86)+bonus,15,99)
+ p.abilities={}
+ for k in SKILLS:
+  var chance=30
+  if k=="Bicycle riding" or k=="Driving": chance=80
+  if k=="Stunt performance" or k=="Martial arts": chance=17+int(p.attributes["Physical Acumen"]/4)
+  if k=="Horse riding" or k=="Motorcycle riding": chance=28
+  if local.randi_range(1,100)<=chance:
+   p.abilities[k]=local.randi_range(35,90)
+ p.specialty=GENRES[local.randi_range(0,GENRES.size()-1)]
+func stat(p,k):
+ return int(p.get("attributes",{}).get(k,50))
+func practical(p,k):
+ return int(p.get("abilities",{}).get(k,0))
+func strongest(p):
+ var best=ATTRS[0]
+ for k in ATTRS:
+  if stat(p,k)>stat(p,best): best=k
+ return best
 func cash(v):
  return "$%s" % str(int(round(float(v))))
 func log_event(t):
@@ -83,6 +134,14 @@ func load_game():
  event=d.get("event",{})
  report=d.report
  if d.has("rng"): rng.state=int(d.rng)
+ for c in clients.values():
+  var old_specialty=c.get("specialty","")
+  ensure_actor(c)
+  if old_specialty!="": c.specialty=old_specialty
+ for r in roles: ensure_role(r)
+ for a in auditions: ensure_role(a.role)
+ for o in offers: ensure_role(o.role)
+ for j in jobs: ensure_role(j.role)
  return true
 func go(s):
  screen=s
@@ -211,13 +270,22 @@ func filtered():
  var result=[]
  var needle=search.strip_edges().to_lower()
  for p in actors:
-  if not clients.has(p.id) and (needle.is_empty() or needle in p.name.to_lower()): result.append(p)
+  if clients.has(p.id) or (not needle.is_empty() and not needle in p.name.to_lower()): continue
+  if skill_filter!="Any" and practical(p,skill_filter)<40: continue
+  if affordable_only and (p.fame>rep+55 or quote(p)>money): continue
+  result.append(p)
  result.sort_custom(func(a,b):
-  var av=a.name.to_lower() if sort_key=="name" else (quote(a) if sort_key=="fee" else float(a.get(sort_key,0)))
-  var bv=b.name.to_lower() if sort_key=="name" else (quote(b) if sort_key=="fee" else float(b.get(sort_key,0)))
+  var av=sort_value(a,sort_key)
+  var bv=sort_value(b,sort_key)
   if av==bv: return a.name.naturalnocasecmp_to(b.name)<0
   return av>bv if sort_desc else av<bv)
  return result
+func sort_value(p,k):
+ if k=="name": return p.name.to_lower()
+ if k=="fee": return quote(p)
+ if k in ATTRS: return stat(p,k)
+ if k in SKILLS: return practical(p,k)
+ return float(p.get(k,0))
 func sort_by(k):
  if sort_key==k: sort_desc=not sort_desc
  else:
@@ -248,6 +316,40 @@ func roster():
   search=""
   page=0
   draw_ui())
+ var filters=HBoxContainer.new()
+ toolbar.add_child(filters)
+ var skills=OptionButton.new()
+ skills.fit_to_longest_item=false
+ skills.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ skills.custom_minimum_size.y=54
+ var skill_options=["Any"]+SKILLS
+ for k in skill_options: skills.add_item("Any practical skill" if k=="Any" else k)
+ skills.select(skill_options.find(skill_filter))
+ skills.item_selected.connect(func(i):
+  skill_filter=skill_options[i]
+  page=0
+  draw_ui())
+ filters.add_child(skills)
+ var available=CheckButton.new()
+ available.text="Signable"
+ available.button_pressed=affordable_only
+ available.toggled.connect(func(on):
+  affordable_only=on
+  page=0
+  draw_ui())
+ filters.add_child(available)
+ var sorts=HBoxContainer.new()
+ toolbar.add_child(sorts)
+ var selector=OptionButton.new()
+ selector.fit_to_longest_item=false
+ selector.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ selector.custom_minimum_size.y=54
+ var keys=["name","fame","fee"]+ATTRS+SKILLS
+ for k in keys: selector.add_item("Sort: "+("Name" if k=="name" else ("Fame" if k=="fame" else ("Cost" if k=="fee" else k))))
+ selector.select(max(0,keys.find(sort_key)))
+ selector.item_selected.connect(func(i): sort_by(keys[i]))
+ sorts.add_child(selector)
+ btn(sorts,"High ↓" if sort_desc else "Low ↑",sort_by.bind(sort_key))
  var matches=filtered()
  var pages=max(1,ceili(float(matches.size())/PAGE_SIZE))
  page=clampi(page,0,pages-1)
@@ -261,7 +363,7 @@ func roster():
  btn(controls,"Last",set_page.bind(pages-1)).disabled=page>=pages-1
  var headers=HBoxContainer.new()
  toolbar.add_child(headers)
- for pair in [["Name","name"],["Craft","skill"],["Fame","fame"],["Cost","fee"]]:
+ for pair in [["Name","name"],["Stat",sort_key if sort_key in ATTRS or sort_key in SKILLS else "Charisma"],["Fame","fame"],["Cost","fee"]]:
   var h=btn(headers,pair[0]+((" ↓" if sort_desc else " ↑") if sort_key==pair[1] else ""),sort_by.bind(pair[1]))
   h.size_flags_horizontal=Control.SIZE_EXPAND_FILL
   h.size_flags_stretch_ratio=2.3 if pair[1]=="name" else (1.3 if pair[1]=="fee" else 0.8)
@@ -275,7 +377,8 @@ func roster():
   b.clip_text=true
   b.alignment=HORIZONTAL_ALIGNMENT_LEFT
   for i in range(3):
-   var v=[str(int(p.skill)),str(int(p.fame)),cash(quote(p))][i]
+   var shown=sort_key if sort_key in ATTRS or sort_key in SKILLS else "Charisma"
+   var v=[str(int(sort_value(p,shown))),str(int(p.fame)),cash(quote(p))][i]
    var l=label(line,v,20)
    l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
    l.size_flags_stretch_ratio=1.3 if i==2 else 0.8
@@ -291,7 +394,8 @@ func sign_client(p):
  c.trust=65
  c.earnings=0.0
  c.credits=[]
- c.specialty=GENRES[rng.randi_range(0,GENRES.size()-1)]
+ ensure_actor(c)
+ c.training_week=0
  c.signed_week=week
  c.last_work=week
  c.prepared=0
@@ -307,10 +411,17 @@ func profile(p,owned):
   body.remove_child(c)
   c.queue_free()
  label(body,p.name,30)
- label(body,"Craft %d | Fame %d | Signing expense %s" % [p.skill,p.fame,cash(quote(p))])
+ label(body,"%s  ·  Fame %d  ·  Signing expense %s" % [p.archetype,p.fame,cash(quote(p))])
  if owned:
   label(body,"Trust %d | Preferred genre %s | Earnings %s | Credits %d" % [p.trust,p.specialty,cash(p.earnings),p.credits.size()])
-  btn(body,"Acting coaching ($1000)",coach.bind(p.id)).disabled=money<1000
+  var train=OptionButton.new()
+  train.fit_to_longest_item=false
+  var choices=ATTRS+SKILLS
+  for k in choices: train.add_item(k)
+  train.select(max(0,choices.find(profile_train_key)))
+  train.item_selected.connect(func(i): profile_train_key=choices[i])
+  body.add_child(train)
+  btn(body,"Train selected skill ($1000)",coach.bind(p.id)).disabled=money<1000 or p.get("training_week",0)==week or busy(p.id)
   btn(body,"Find roles",choose_client.bind(p.id))
   btn(body,"End representation",drop_client.bind(p.id)).disabled=busy(p.id)
   for credit in p.credits: label(body,credit,18)
@@ -319,6 +430,18 @@ func profile(p,owned):
   b.disabled=clients.size()>=capacity() or money<quote(p) or p.fame>rep+55
   if p.fame>rep+55: label(body,"Agency reputation too low to attract this actor.")
  btn(body,"Back",draw_ui)
+ label(body,"ACTING ATTRIBUTES",25)
+ var stats=GridContainer.new()
+ stats.columns=2
+ body.add_child(stats)
+ for k in ATTRS:
+  var item=label(stats,"%s  %d" % [k,stat(p,k)],21)
+  item.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+ label(body,"PRACTICAL SKILLS",25)
+ for k in SKILLS:
+  var level=practical(p,k)
+  label(body,"%s — %s" % [k,("Not trained" if level==0 else str(level)+"/100")],20)
+ label(body,"Ratings and qualifications are simulated, not verified real-world abilities.",17)
  var photo=String(p.get("photo",""))
  if not photo.is_empty():
   portrait=TextureRect.new()
@@ -355,13 +478,18 @@ func profile(p,owned):
   req.request("https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url%7Cextmetadata&iiurlwidth=250&titles="+("File:"+photo).uri_encode())
  else: label(body,"No licensed portrait reference available.")
 func coach(id):
- if money<1000 or not clients.has(id): return
- money-=1000
+ if money<1000 or not clients.has(id) or busy(id): return
  var c=clients[id]
- c.skill=min(100,c.skill+1)
+ if c.get("training_week",0)==week: return
+ money-=1000
+ c.training_week=week
+ if profile_train_key in ATTRS:
+  c.attributes[profile_train_key]=min(100,stat(c,profile_train_key)+rng.randi_range(1,3))
+ elif profile_train_key in SKILLS:
+  c.abilities[profile_train_key]=min(100,practical(c,profile_train_key)+rng.randi_range(8,15))
  c.prepared=min(15,c.prepared+4)
  c.trust=min(100,c.trust+2)
- log_event("Coaching completed for "+c.name+".")
+ log_event(c.name+" trained "+profile_train_key+".")
  save_game()
  profile(c,true)
 func client_list():
@@ -371,7 +499,7 @@ func client_list():
  for c in clients.values():
   var status="Booked" if busy(c.id) else "Available"
   btn(body,c.name,profile.bind(c,true))
-  label(body,"Craft %d  ·  Fame %d  ·  Trust %d  ·  %s" % [c.skill,c.fame,c.trust,status],20)
+  label(body,"%s · %s %d\nFame %d · Trust %d · %s" % [c.archetype,strongest(c),stat(c,strongest(c)),c.fame,c.trust,status],20)
 func busy(id):
  for j in jobs:
   if j.client==id: return true
@@ -393,12 +521,60 @@ func refresh_roles():
   var studio=STUDIOS[rng.randi_range(0,STUDIOS.size()-1)]
   var genre=GENRES[rng.randi_range(0,GENRES.size()-1)]
   var pay=rng.randi_range(3500,18000)*(tier+1)*(tier+1)
-  roles.append({"id":"%d-%d" % [week,i],"title":title,"studio":studio,"genre":genre,"tier":tier,"pay":pay,"need":rng.randi_range(42,65)+tier*10,"fame_need":tier*18,"duration":rng.randi_range(1,3)+tier*2,"deadline":week+2})
+  var role={"id":"%d-%d" % [week,i],"title":title,"studio":studio,"genre":genre,"tier":tier,"pay":pay,"need":rng.randi_range(42,65)+tier*10,"fame_need":tier*18,"duration":rng.randi_range(1,3)+tier*2,"deadline":week+2}
+  ensure_role(role)
+  roles.append(role)
+func ensure_role(r):
+ if r.has("requirements"): return
+ var local=RandomNumberGenerator.new()
+ local.seed=abs(hash(str(r.id)+"-casting-v1"))
+ var keys=STYLES.get(r.genre,STYLES["Drama"]).duplicate()
+ var primary=keys[local.randi_range(0,keys.size()-1)]
+ keys.erase(primary)
+ var secondary=keys[local.randi_range(0,keys.size()-1)]
+ r.requirements={primary:int(r.need),secondary:max(30,int(r.need)-8),"Memorisation":max(30,int(r.need)-12)}
+ r.character={"Drama":["Grieving parent","Courtroom witness","Estranged sibling"],"Comedy":["Deadpan colleague","Chaotic roommate","Awkward host"],"Action":["Escape driver","Bodyguard","Mounted scout"],"Thriller":["Undercover investigator","Unreliable witness","Negotiator"],"Horror":["Terrified survivor","Ominous caretaker","Sceptical doctor"],"Sci-fi":["Pilot","Alien diplomat","Engineer"],"Romance":["Charming stranger","Dance partner","Reserved romantic"]}.get(r.genre,["Character"])[local.randi_range(0,2)]
+ r.required_skill=""
+ r.skill_min=0
+ var options=[]
+ match r.genre:
+  "Action": options=["Stunt performance","Driving","Martial arts","Horse riding","Motorcycle riding","Stage combat"]
+  "Drama": options=["Accent work","Instrument playing","Horse riding"]
+  "Comedy": options=["Singing","Bicycle riding","Dancing"]
+  "Romance": options=["Dancing","Singing","Bicycle riding"]
+  "Thriller": options=["Driving","Accent work","Swimming"]
+  "Horror": options=["Stage combat","Swimming","Stunt performance"]
+  "Sci-fi": options=["Stage combat","Stunt performance","Accent work"]
+ if r.character=="Mounted scout":
+  r.required_skill="Horse riding"
+ elif r.character=="Escape driver":
+  r.required_skill="Driving"
+ elif r.character=="Dance partner":
+  r.required_skill="Dancing"
+ elif local.randf()<0.45:
+  r.required_skill=options[local.randi_range(0,options.size()-1)]
+ if r.required_skill!="": r.skill_min=40+int(r.tier)*10
 func choose_client(id):
  selected_client=id
  go("Casting")
 func fit(c,r):
- return clampi(int(46+(c.skill-r.need)*0.8+(c.fame-r.fame_need)*0.3+(12 if c.specialty==r.genre else 0)+rep*0.15+relations.get(r.studio,0)*0.35+c.prepared),5,95)
+ ensure_role(r)
+ if not qualified(c,r): return 0
+ var margin=0.0
+ for k in r.requirements: margin+=stat(c,k)-int(r.requirements[k])
+ margin/=max(1,r.requirements.size())
+ var commercial=(c.fame-r.fame_need)*0.10 if int(r.tier)==2 else 0.0
+ var prep=stat(c,"Professionalism")*0.06+c.prepared
+ return clampi(int(42+margin*1.25+commercial+(6 if c.specialty==r.genre else 0)+rep*0.12+relations.get(r.studio,0)*0.30+prep),3,95)
+func qualified(c,r):
+ var k=r.get("required_skill","")
+ return k=="" or practical(c,k)>=int(r.get("skill_min",0))
+func performance(c,r):
+ var total=0.0
+ for k in r.requirements: total+=stat(c,k)
+ total/=max(1,r.requirements.size())
+ var variance=max(3,roundi((100-stat(c,"Consistency"))*0.35))
+ return clampi(roundi(total)+rng.randi_range(-variance,variance),0,100)
 func pending(id,rid):
  for a in auditions:
   if a.client==id and a.role.id==rid: return true
@@ -429,12 +605,17 @@ func casting():
   label(body,r.title+" — "+TYPES[int(r.tier)],26)
   label(body,r.studio+"  ·  "+r.genre,21)
   label(body,"%s  ·  %d weeks\nEstimated audition chance: %d%%" % [cash(r.pay),r.duration,fit(c,r)],22)
-  var b=btn(body,"Submit audition ($150)",submit.bind(c.id,r.id))
-  b.disabled=busy(c.id) or pending(c.id,r.id) or money<150
+  label(body,"Character: "+r.character,22)
+  var details=[]
+  for k in r.requirements: details.append("%s %d/%d" % [k,stat(c,k),r.requirements[k]])
+  label(body," · ".join(details),20)
+  if r.required_skill!="": label(body,"Required: %s %d+ (client %d)" % [r.required_skill,r.skill_min,practical(c,r.required_skill)],20)
+  var b=btn(body,"Submit audition ($150)" if qualified(c,r) else "Missing required skill",submit.bind(c.id,r.id))
+  b.disabled=busy(c.id) or pending(c.id,r.id) or money<150 or not qualified(c,r)
 func submit(id,rid):
  if not clients.has(id) or busy(id) or pending(id,rid) or money<150: return false
  for r in roles:
-  if r.id==rid and r.deadline>=week:
+  if r.id==rid and r.deadline>=week and qualified(clients[id],r):
    money-=150
    auditions.append({"client":id,"role":r.duplicate(true),"due":week+1})
    log_event("Submitted "+clients[id].name+" for "+r.title+".")
@@ -511,7 +692,7 @@ func advance_week():
   var c=clients[j.client]
   money+=j.pay*0.1
   c.earnings+=j.pay*0.9
-  var review=clampi(int(c.skill+rng.randi_range(-18,18)),0,100)
+  var review=performance(c,j.role)
   c.fame=clampi(int(c.fame)+(3 if review>=75 else 1),0,100)
   c.trust=min(100,c.trust+3)
   c.last_work=week
